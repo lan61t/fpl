@@ -2,6 +2,7 @@
 import json, numpy as np, pandas as pd, warnings
 warnings.filterwarnings('ignore')
 from fplcfg import *
+import availability as av_
 b=json.loads((RAW/'bootstrap.json').read_text(encoding='utf8')); fx=json.loads((RAW/'fixtures.json').read_text(encoding='utf8'))
 CUR,GW0=state(b,fx)
 els=pd.DataFrame(b['elements']); teams=pd.DataFrame(b['teams']).set_index('id')
@@ -26,6 +27,15 @@ base=np.where(els.min26>0,0.5*els.recmin/90+0.5*els.min26/(max(CUR,1)*90),np.min
 avail=els.chance_of_playing_next_round.fillna(100)/100
 avail=np.where(els.status.isin(['u','n','s']),0,np.where(els.status=='i',np.minimum(avail,0.3),avail))
 els['mins_exp']=np.clip(base,0,0.95)*90; els['avail']=avail
+# players out with a known return date: their usual minutes are the ones from before the absence, not the zeros since
+RET=av_.returners(b['elements'],av_.today()); lastplayed={}
+for i in RET:
+    h=cur[cur.id==i]; pl=h[h['min']>0].gw
+    if len(pl):
+        L=int(pl.max()); lastplayed[i]=L
+        if L<CUR:
+            bs=0.5*h[(h.gw>=L-2)&(h.gw<=L)]['min'].mean()/90+0.5*h[h.gw<=L]['min'].sum()/(L*90)
+            els.loc[els.id==i,'mins_exp']=min(max(bs,0),0.95)*90
 # team strength from results: this season blended with last season's goal rates (promoted sides get a weaker prior)
 lt=pd.read_csv(HIST/f'{PREV}_teams.csv',encoding='latin-1')[['id','name']]; lf=pd.read_csv(HIST/f'{PREV}_fixtures.csv',encoding='latin-1')
 lf=lf[lf.finished==True] if 'finished' in lf else lf
@@ -55,7 +65,11 @@ def mult(team,gw,p):
         x=teams.loc[opp,'dfc']**0.6 if p in('MID','FWD') else 1/teams.loc[opp,'att']**0.6
         m+=x*(1.08 if home else 0.92)
     return m
+FD=av_.team_fixture_dates(fx,GW0,H)
+AV=np.array([av_.per_gw(float(r.avail),RET.get(r.id),FD.get(r.team,[[]]*H)) for r in els.itertuples()])
+for i in range(H): els[f'avail{i}']=AV[:,i]
+els['lastplayed']=els.id.map(lastplayed)
 for i in range(H):
-    els[f'xp{i}']=[(r.mins_exp/90)*r.rate90*mult(r.team,GW0+i,r.pos)*r.avail for r in els.itertuples()]
+    els[f'xp{i}']=[(r.mins_exp/90)*r.rate90*mult(r.team,GW0+i,r.pos)*getattr(r,f'avail{i}') for r in els.itertuples()]
 els.to_pickle(RAW/'players_model.pkl')
 print('model A done: data through GW',CUR,'| predicting from GW',GW0)

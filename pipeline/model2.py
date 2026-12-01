@@ -50,9 +50,10 @@ for r in cur.itertuples(): M[r.id,r.gw]+=r.min
 psh=np.zeros(M.shape[0]); psh[E.index.values]=pd.Series(E.code.values,index=E.index).map(pv['min']).fillna(0).values/(38*90)
 posarr=np.full(M.shape[0],-1); posarr[E.index.values]=E.pos.values
 MF=ml.min_features(M,max(CUR,1)+1,psh,posarr)
-av=pd.Series(E.avail.values,index=E.index)
-p60=pd.Series(ml.sig(MF@w60)[E.index.values],index=E.index)*av; pany=pd.Series(ml.sig(MF@wan)[E.index.values],index=E.index)*av
-mexp=p60*0.93+(pany-p60).clip(lower=0)*0.35
+# returning players: take the minutes features as of their last match, so the weeks missed do not count against them
+for pid,L in E.lastplayed.dropna().items():
+    if int(L)<CUR: MF[pid]=ml.min_features(M,int(L)+1,psh,posarr)[pid]
+p60h=pd.Series(ml.sig(MF@w60)[E.index.values],index=E.index); panyh=pd.Series(ml.sig(MF@wan)[E.index.values],index=E.index)
 fl={}
 for f in fx:
     if f['event'] and GW0<=f['event']<GW0+H:
@@ -60,6 +61,7 @@ for f in fx:
 GP=pd.Series(E.pos.map(ml.GPTS)); CP=pd.Series(E.pos.map(ml.CSPTS)); comp={}
 for i in range(H):
     gw=GW0+i; tot=pd.Series(0.0,index=E.index)
+    p60=p60h*E[f'avail{i}']; pany=panyh*E[f'avail{i}']; mexp=p60*0.93+(pany-p60).clip(lower=0)*0.35
     for tid in teams.index:
         idx=E.index[E.team==tid]
         for opp,home in fl.get((tid,gw),[]):
